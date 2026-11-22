@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#009688">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="로또QR">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>로또 QR 스캐너</title>
+<style>
+  :root { --teal:#009688; --orange:#ffb74d; --ink:#fff; --dim:rgba(0,0,0,.55); --win:#2ecc71; --card:#ffffff; --text:#18202f; --muted:#667085; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:#000; color:var(--ink); font-family:"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif; overflow:hidden; }
+  #video { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; background:#222; }
+  /* 상단 탭 */
+  .tabs { position:fixed; top:0; left:0; right:0; display:grid; grid-template-columns:repeat(3,1fr); background:var(--teal); padding-top:env(safe-area-inset-top); z-index:5; }
+  .tabs button { background:none; border:0; color:#fff; padding:10px 0 9px; font-family:inherit; font-size:15px; font-weight:600; display:flex; flex-direction:column; align-items:center; gap:2px; border-bottom:3px solid transparent; }
+  .tabs button.on { border-bottom-color:var(--orange); }
+  .tabs svg { width:24px; height:24px; fill:#fff; }
+  /* 도구 줄 */
+  .tools { position:fixed; top:calc(env(safe-area-inset-top) + 74px); left:0; right:0; display:grid; grid-template-columns:repeat(3,1fr); z-index:4; }
+  .tools button, .tools label { background:none; border:0; color:#fff; font-family:inherit; font-size:15px; font-weight:700; display:flex; flex-direction:column; align-items:center; gap:4px; padding:12px 0; text-shadow:0 1px 3px rgba(0,0,0,.6); cursor:pointer; position:relative; }
+  .tools svg { width:30px; height:30px; fill:#fff; filter:drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+  .tools .on svg { fill:var(--orange); }
+  .tools input[type=file] { position:absolute; inset:0; opacity:0; width:100%; height:100%; }
+  /* 스캔 창 */
+  .shade { position:fixed; inset:0; pointer-events:none; z-index:2;
+    background:radial-gradient(transparent 0, transparent 0); }
+  .frame { position:fixed; left:50%; top:52%; width:min(74vw,330px); aspect-ratio:1; transform:translate(-50%,-50%); z-index:3; pointer-events:none; box-shadow:0 0 0 200vmax var(--dim); border-radius:4px; }
+  .frame i { position:absolute; width:22%; height:22%; border:4px solid var(--orange); }
+  .frame i:nth-child(1){ left:-4px; top:-4px; border-right:0; border-bottom:0; }
+  .frame i:nth-child(2){ right:-4px; top:-4px; border-left:0; border-bottom:0; }
+  .frame i:nth-child(3){ left:-4px; bottom:-4px; border-right:0; border-top:0; }
+  .frame i:nth-child(4){ right:-4px; bottom:-4px; border-left:0; border-top:0; }
+  .frame .laser { position:absolute; left:6%; right:6%; height:2px; background:var(--orange); box-shadow:0 0 8px var(--orange); top:50%; }
+  @media (prefers-reduced-motion:no-preference){ .frame .laser{ animation:sweep 2s ease-in-out infinite; } @keyframes sweep{ 0%,100%{top:10%} 50%{top:90%} } }
+  .hint { position:fixed; left:0; right:0; top:calc(52% + min(37vw,165px) + 18px); text-align:center; z-index:3; font-size:14px; text-shadow:0 1px 3px #000; padding:0 20px; }
+  /* 줌 */
+  .zoom { position:fixed; left:0; right:0; bottom:calc(env(safe-area-inset-bottom) + 22px); display:flex; align-items:center; gap:14px; padding:0 22px; z-index:4; }
+  .zoom input { flex:1; accent-color:var(--orange); }
+  .zoom span { font-size:22px; }
+  /* 결과/히스토리/설정 패널 */
+  .panel { position:fixed; left:0; right:0; bottom:0; top:calc(env(safe-area-inset-top) + 64px); background:#f3f5f8; color:var(--text); z-index:6; overflow:auto; padding:16px 16px calc(env(safe-area-inset-bottom) + 24px); display:none; }
+  .panel.show { display:block; }
+  .card { background:var(--card); border-radius:14px; padding:16px; box-shadow:0 1px 3px rgba(0,0,0,.08); margin-bottom:12px; }
+  .head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .draw { font-size:24px; font-weight:800; }
+  .date { color:var(--muted); font-size:13px; }
+  .pill { padding:6px 12px; border-radius:999px; font-weight:800; font-size:14px; white-space:nowrap; }
+  .pill.win { background:#dff6e8; color:#0f8a4b; } .pill.lose { background:#eceef2; color:#667085; } .pill.wait { background:#fff1dc; color:#b45309; }
+  .winline { display:flex; flex-wrap:wrap; gap:5px; align-items:center; background:#f3f5f8; border-radius:10px; padding:10px; margin:12px 0 6px; }
+  .ball { width:30px; height:30px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-weight:800; font-size:13px; color:#fff; flex:none; font-variant-numeric:tabular-nums; }
+  .c1{background:#f2b705}.c2{background:#2f74c0}.c3{background:#e0453a}.c4{background:#7d8492}.c5{background:#3fa34d}
+  .off { background:transparent; color:#8a90a0; border:1.5px solid #d6dae2; }
+  .bonus { outline:2px dashed #f2b705; outline-offset:1px; }
+  .game { display:grid; grid-template-columns:22px 1fr auto; gap:8px; align-items:center; padding:9px 0; border-top:1px solid #e6e8ee; }
+  .game .lab { font-weight:800; color:var(--muted); }
+  .game .balls { display:flex; gap:3px; }
+  .game .ball { width:27px; height:27px; font-size:12.5px; }
+  .rank { text-align:right; font-weight:800; font-size:13.5px; white-space:nowrap; }
+  .rank small { display:block; font-weight:500; font-size:11.5px; }
+  .rank.win { color:#0f8a4b; } .rank.lose { color:#8a90a0; }
+  .total { display:flex; justify-content:space-between; font-weight:800; border-top:2px solid var(--text); margin-top:8px; padding-top:10px; }
+  .go { display:block; text-align:center; margin-top:14px; padding:15px; border-radius:12px; background:var(--teal); color:#fff; font-weight:800; font-size:16px; text-decoration:none; }
+  .again { display:block; width:100%; margin-top:8px; padding:13px; border-radius:12px; border:1.5px solid #cfd5df; background:#fff; color:var(--text); font-family:inherit; font-size:15px; font-weight:700; }
+  .count { text-align:center; font-size:13px; color:var(--muted); margin-top:8px; }
+  .note { font-size:12.5px; color:var(--muted); }
+  .hist button { display:flex; justify-content:space-between; width:100%; padding:13px 4px; border:0; border-top:1px solid #e6e8ee; background:none; font-family:inherit; font-size:15px; color:var(--text); text-align:left; }
+  .hist button span:last-child { color:var(--muted); }
+  .set { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 0; border-top:1px solid #e6e8ee; font-size:15px; }
+  .set:first-of-type { border-top:0; }
+  .set input[type=checkbox] { width:22px; height:22px; accent-color:var(--teal); }
+  .set small { display:block; color:var(--muted); font-size:12.5px; }
+  .err { position:fixed; left:16px; right:16px; top:45%; z-index:3; background:rgba(0,0,0,.75); border-radius:12px; padding:16px; text-align:center; font-size:14.5px; line-height:1.6; display:none; }
+  .err.show { display:block; }
+  button:focus-visible, a:focus-visible, label:focus-within { outline:3px solid var(--orange); outline-offset:2px; }
+  canvas { display:none; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+
+<nav class="tabs" role="tablist">
+  <button id="tabScan" class="on" role="tab"><svg viewBox="0 0 24 24"><path d="M4 4h5v2H6v3H4V4zm11 0h5v5h-2V6h-3V4zM4 15h2v3h3v2H4v-5zm14 3v-3h2v5h-5v-2h3z"/></svg>스캔</button>
+  <button id="tabHist" role="tab"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.05 4.95l-1.42 1.42A9 9 0 1 0 13 3zm-1 5v5l4.25 2.52.77-1.28-3.52-2.09V8H12z"/></svg>히스토리</button>
+  <button id="tabSet" role="tab"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.7 7.7 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.7 7.7 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.7 7.7 0 0 0 1.7 1L11 21h4l.4-2.9a7.7 7.7 0 0 0 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>설정</button>
+</nav>
+
+<div class="tools">
+  <button id="torch" type="button"><svg viewBox="0 0 24 24"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z"/></svg>조명</button>
+  <label><svg viewBox="0 0 24 24"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5z"/></svg>이미지 스캔<input id="file" type="file" accept="image/*"></label>
+  <button id="flip" type="button"><svg viewBox="0 0 24 24"><path d="M20 5h-3.2L15 3H9L7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-8 13a5 5 0 0 1-4.9-4H5l2.5-2.5L10 14H8.1A4 4 0 0 0 16 13h1.9A5 5 0 0 1 12 18zm4.5-5.5L14 10h1.9A4 4 0 0 0 8 11H6.1a5 5 0 0 1 9.8 0H18l-1.5 1.5z"/></svg>카메라 전환</button>
+</div>
+
+<div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i><div class="laser"></div></div>
+<div class="hint" id="hint">복권의 QR코드를 네모 안에 맞춰 주세요</div>
+<div class="err" id="err"></div>
+<div class="zoom" id="zoomBar" hidden><span>－</span><input id="zoom" type="range" min="1" max="1" step="0.1" value="1" aria-label="확대"><span>＋</span></div>
+
+<section class="panel" id="resultPanel" aria-live="polite"></section>
+<section class="panel" id="histPanel"></section>
+<section class="panel" id="setPanel">
+  <div class="card">
+    <label class="set"><span>인식하면 동행복권으로 바로 이동<small>끄면 이 앱에서 등수를 먼저 보여 줘요</small></span><input type="checkbox" id="optDirect"></label>
+    <label class="set"><span>인식할 때 진동<small>지원하는 휴대폰에서만</small></span><input type="checkbox" id="optVibe" checked></label>
+  </div>
+  <div class="card note">
+    <p style="margin-top:0">당첨번호는 실행할 때마다 인터넷에서 최신 회차를 받아와요. 마지막으로 받은 회차: <b id="dataInfo">-</b></p>
+    <p>이 앱의 결과는 참고용이에요. 당첨금을 받기 전에는 판매점이나 동행복권에서 꼭 다시 확인하세요. 당첨금은 세금을 떼기 전 금액이에요.</p>
+    <p style="margin-bottom:0">QR 인식: jsQR (Apache License 2.0)</p>
+  </div>
+</section>
+<canvas id="cv"></canvas>
+
+<script src="jsQR.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const DATA_URL = "https://raw.githubusercontent.com/smok95/lotto/main/results/all.json";
+const FIXED = {4:50000, 5:5000};
+let DRAWS = {};                 // 회차 → {date, nums, bonus, prize}
+let stream = null, track = null, facing = "environment", scanning = false, lastText = "", lastAt = 0;
+
+/* ---------- 저장 ---------- */
+const store = (k,v)=>{ try{ localStorage.setItem("lqr_"+k, JSON.stringify(v)); }catch(e){} };
+const load = (k,d)=>{ try{ const v=localStorage.getItem("lqr_"+k); return v?JSON.parse(v):d; }catch(e){ return d; } };
+$("optDirect").checked = load("direct", false);
+$("optVibe").checked = load("vibe", true);
+$("optDirect").onchange = e=>store("direct", e.target.checked);
+$("optVibe").onchange = e=>store("vibe", e.target.checked);
+
+/* ---------- 당첨번호 데이터 ---------- */
+function useDraws(list){
+  const o = {};
+  list.forEach(x=>{
+    const p = i => { try{ return Number(x.divisions[i].prize)||0; }catch(e){ return 0; } };
+    o[x.draw_no] = { date:String(x.date).slice(0,10), nums:x.numbers, bonus:x.bonus_no, prize:{1:p(0),2:p(1),3:p(2),...FIXED} };
+  });
+  DRAWS = o;
+  const last = Math.max(0, ...Object.keys(o).map(Number));
+  $("dataInfo").textContent = last ? `${last}회 (${o[last].date})` : "-";
+}
+(function initData(){
+  const cached = load("draws", null);
+  if(cached) useDraws(cached);
+  fetch(DATA_URL, {cache:"no-cache"}).then(r=>r.ok?r.json():Promise.reject()).then(list=>{
+    const slim = list.map(x=>({draw_no:x.draw_no,date:x.date,numbers:x.numbers,bonus_no:x.bonus_no,divisions:(x.divisions||[]).slice(0,3)}));
+    store("draws", slim); useDraws(slim);
+  }).catch(()=>{ if(!cached) $("dataInfo").textContent = "받지 못함 (인터넷 연결 확인)"; });
+})();
+
+/* ---------- QR 해석: ...?v=회차4자리 + [문자+숫자12자리]... ---------- */
+function parseQR(text){
+  const m = String(text).match(/[?&]v=([0-9A-Za-z]+)/); if(!m) return null;
+  const s = m[1], draw = parseInt(s.slice(0,4),10), games = [];
+  const re = /[A-Za-z](\d{12})/g; let g;
+  while((g = re.exec(s.slice(4)))){ const ns = g[1].match(/\d\d/g).map(Number); if(ns.every(n=>n>=1&&n<=45)) games.push(ns); }
+  if(!draw || !games.length) return null;
+  return { draw, games, url:String(text).trim() };
+}
+function rankOf(game, d){
+  const hit = game.filter(n=>d.nums.includes(n)).length, b = game.includes(d.bonus);
+  if(hit===6) return {rank:1,hit}; if(hit===5&&b) return {rank:2,hit}; if(hit===5) return {rank:3,hit};
+  if(hit===4) return {rank:4,hit}; if(hit===3) return {rank:5,hit}; return {rank:0,hit};
+}
+const col = n => n<=10?"c1":n<=20?"c2":n<=30?"c3":n<=40?"c4":"c5";
+const won = v => Number(v).toLocaleString("ko-KR")+"원";
+const ball = (n,on,bonus)=>`<span class="ball ${on?col(n):"off"} ${bonus?"bonus":""}">${n}</span>`;
+const isUrl = t => /^https?:\/\//i.test(String(t).trim());
+
+/* ---------- 결과 화면 ---------- */
+function showResult(t, opts={}){
+  const d = DRAWS[t.draw], L = "ABCDE", P = $("resultPanel");
+  const go = `<a class="go" id="goLink" href="${encodeURI(t.url)}">동행복권에서 확인하기 ↗</a>`;
+  let body;
+  if(!d){
+    body = `<div class="card"><div class="head"><div><div class="draw">${t.draw}회</div><div class="date">${t.games.length}게임</div></div><span class="pill wait">추첨 전</span></div>
+      ${t.games.map((g,i)=>`<div class="game"><span class="lab">${L[i]||i+1}</span><span class="balls">${g.map(n=>ball(n,true)).join("")}</span><span class="rank lose">대기</span></div>`).join("")}
+      <p class="note">${t.draw}회는 아직 추첨 전이거나 결과가 올라오기 전이에요. 토요일 밤 9시 이후에 다시 확인해 보세요.</p>${go}</div>`;
+  } else {
+    const res = t.games.map(g=>rankOf(g,d)), total = res.reduce((s,r)=>s+(r.rank?d.prize[r.rank]:0),0);
+    const best = Math.min(...res.map(r=>r.rank||9));
+    body = `<div class="card"><div class="head"><div><div class="draw">${t.draw}회</div><div class="date">${d.date} 추첨 · ${t.games.length}게임</div></div>
+      <span class="pill ${best<9?"win":"lose"}">${best<9?best+"등 당첨":"낙첨"}</span></div>
+      <div class="winline">${d.nums.map(n=>ball(n,true)).join("")}<b style="color:#8a90a0">+</b>${ball(d.bonus,true,true)}</div>
+      ${t.games.map((g,i)=>{ const r=res[i]; return `<div class="game"><span class="lab">${L[i]||i+1}</span><span class="balls">${g.map(n=>ball(n,d.nums.includes(n),r.rank===2&&n===d.bonus)).join("")}</span><span class="rank ${r.rank?"win":"lose"}">${r.rank?`${r.rank}등<small>${won(d.prize[r.rank])}</small>`:`${r.hit}개 일치`}</span></div>`; }).join("")}
+      <div class="total"><span>합계</span><span>${won(total)}</span></div>${go}</div>`;
+  }
+  P.innerHTML = body + `<button class="again" id="again" type="button">다른 복권 스캔하기</button>`;
+  $("again").onclick = backToScan;
+  openPanel("resultPanel");
+  if(!opts.fromHistory) saveHist(t);
+}
+function saveHist(t){
+  const key = t.url;
+  let h = load("hist", []).filter(x=>x.url!==key);
+  h.unshift({draw:t.draw, games:t.games, url:t.url, at:Date.now()}); store("hist", h.slice(0,50));
+}
+function renderHist(){
+  const h = load("hist", []), P = $("histPanel");
+  if(!h.length){ P.innerHTML = `<div class="card note">아직 스캔한 복권이 없어요.</div>`; return; }
+  P.innerHTML = `<div class="card hist">${h.map((x,i)=>{
+    const d = DRAWS[x.draw]; let s = "추첨 전";
+    if(d){ const b = Math.min(...x.games.map(g=>rankOf(g,d).rank||9)); s = b<9?b+"등 당첨":"낙첨"; }
+    const dt = new Date(x.at); return `<button type="button" data-i="${i}"><span>${x.draw}회 · ${x.games.length}게임 <small style="color:#8a90a0">${dt.getMonth()+1}/${dt.getDate()}</small></span><span>${s}</span></button>`;
+  }).join("")}</div>`;
+  P.querySelectorAll("button").forEach(b=>b.onclick=()=>{ const x=load("hist",[])[+b.dataset.i]; showResult(x,{fromHistory:true}); setTab("tabScan"); });
+}
+
+/* ---------- 인식했을 때 ---------- */
+function onCode(text){
+  const now = Date.now();
+  if(text===lastText && now-lastAt<3000) return;
+  lastText = text; lastAt = now;
+  const t = parseQR(text);
+  if($("optVibe").checked && navigator.vibrate) navigator.vibrate(80);
+  if(!t){
+    if(isUrl(text)){ $("hint").textContent = "로또 QR이 아니에요: "+text.slice(0,40); }
+    else { $("hint").textContent = "로또 QR이 아니에요"; }
+    return;
+  }
+  saveHist(t);
+  if($("optDirect").checked){ pauseScan(); location.href = t.url; return; }
+  pauseScan(); showResult(t, {fromHistory:true});
+}
+
+/* ---------- 카메라 ---------- */
+const cv = $("cv"), ctx = cv.getContext("2d", {willReadFrequently:true});
+let detector = null;
+if("BarcodeDetector" in window){ try{ detector = new BarcodeDetector({formats:["qr_code"]}); }catch(e){ detector = null; } }
+
+async function startCamera(){
+  stopCamera();
+  $("err").classList.remove("show");
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    return showErr("이 브라우저는 카메라를 쓸 수 없어요. 크롬이나 사파리 최신 버전으로 열어 주세요. 아래의 [이미지 스캔]은 쓸 수 있어요.");
+  }
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ideal:facing}, width:{ideal:1280}, height:{ideal:720} } });
+    const v = $("video"); v.srcObject = stream; await v.play();
+    track = stream.getVideoTracks()[0];
+    setupZoomTorch();
+    scanning = true; requestAnimationFrame(tick);
+  }catch(e){
+    showErr("카메라를 켤 수 없어요. 브라우저 주소창 왼쪽의 자물쇠(설정) 아이콘에서 <b>카메라 허용</b>을 켜고 새로고침해 주세요.");
+  }
+}
+function stopCamera(){ scanning=false; if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; track=null; } }
+function pauseScan(){ scanning=false; }
+function resumeScan(){ if(stream){ scanning=true; requestAnimationFrame(tick); } else startCamera(); }
+function showErr(html){ $("err").innerHTML = html; $("err").classList.add("show"); }
+
+let busy = false, frame = 0;
+async function tick(){
+  if(!scanning) return;
+  const v = $("video");
+  if(v.readyState >= 2 && !busy && (frame++ % 3 === 0)){
+    busy = true;
+    try{
+      let text = null;
+      if(detector){
+        const r = await detector.detect(v); if(r && r.length) text = r[0].rawValue;
+      } else {
+        // 화면 가운데 네모 부분만 읽기 (빠르고 정확함)
+        const vw=v.videoWidth, vh=v.videoHeight, side=Math.min(vw,vh)*0.8;
+        const sx=(vw-side)/2, sy=(vh-side)/2, S=Math.min(640, side|0);
+        cv.width=S; cv.height=S; ctx.drawImage(v,sx,sy,side,side,0,0,S,S);
+        const img = ctx.getImageData(0,0,S,S);
+        const r = jsQR(img.data, S, S, {inversionAttempts:"dontInvert"}); if(r) text = r.data;
+      }
+      if(text) onCode(text);
+    }catch(e){}
+    busy = false;
+  }
+  requestAnimationFrame(tick);
+}
+function setupZoomTorch(){
+  const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  $("torch").style.visibility = caps.torch ? "visible" : "hidden";
+  if(caps.zoom){ const z=$("zoom"); z.min=caps.zoom.min; z.max=Math.min(caps.zoom.max, 8); z.step=caps.zoom.step||0.1; z.value=caps.zoom.min; $("zoomBar").hidden=false; }
+  else $("zoomBar").hidden = true;
+}
+$("zoom").oninput = e=>{ if(track) track.applyConstraints({advanced:[{zoom:Number(e.target.value)}]}).catch(()=>{}); };
+let torchOn = false;
+$("torch").onclick = ()=>{ if(!track) return; torchOn=!torchOn; track.applyConstraints({advanced:[{torch:torchOn}]}).then(()=>$("torch").classList.toggle("on",torchOn)).catch(()=>{}); };
+$("flip").onclick = ()=>{ facing = facing==="environment"?"user":"environment"; startCamera(); };
+
+/* 사진에서 읽기 */
+$("file").addEventListener("change", e=>{
+  const f = e.target.files && e.target.files[0]; e.target.value=""; if(!f) return;
+  const url = URL.createObjectURL(f), img = new Image();
+  img.onload = ()=>{
+    let found = null;
+    for(const max of [1400,1000,2000,700]){
+      const sc=Math.min(1,max/Math.max(img.width,img.height)); cv.width=Math.round(img.width*sc); cv.height=Math.round(img.height*sc);
+      ctx.drawImage(img,0,0,cv.width,cv.height); const d=ctx.getImageData(0,0,cv.width,cv.height);
+      const r = jsQR(d.data,d.width,d.height,{inversionAttempts:"attemptBoth"}); if(r){ found=r.data; break; }
+    }
+    URL.revokeObjectURL(url);
+    if(found){ lastText=""; onCode(found); } else $("hint").textContent = "사진에서 QR코드를 찾지 못했어요. 더 가까이 찍은 사진으로 해 주세요.";
+  };
+  img.src = url;
+});
+
+/* ---------- 탭 ---------- */
+function openPanel(id){ ["resultPanel","histPanel","setPanel"].forEach(p=>$(p).classList.toggle("show", p===id)); }
+function setTab(id){ ["tabScan","tabHist","tabSet"].forEach(t=>$(t).classList.toggle("on", t===id)); }
+function backToScan(){ openPanel(null); setTab("tabScan"); $("hint").textContent="복권의 QR코드를 네모 안에 맞춰 주세요"; lastText=""; resumeScan(); }
+$("tabScan").onclick = backToScan;
+$("tabHist").onclick = ()=>{ pauseScan(); renderHist(); openPanel("histPanel"); setTab("tabHist"); };
+$("tabSet").onclick = ()=>{ pauseScan(); openPanel("setPanel"); setTab("tabSet"); };
+
+/* 앱을 다시 열면 카메라 다시 켜기 */
+document.addEventListener("visibilitychange", ()=>{
+  if(document.hidden) stopCamera();
+  else if(!$("resultPanel").classList.contains("show") && $("tabScan").classList.contains("on")) startCamera();
+});
+startCamera();
+
+if("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
+</script>
+</body>
+</html>

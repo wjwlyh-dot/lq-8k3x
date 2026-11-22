@@ -1,0 +1,16 @@
+{
+  "name": "로또 QR 스캐너",
+  "short_name": "로또QR",
+  "description": "로또 복권 QR코드를 바로 읽어 당첨 여부를 확인하고 동행복권으로 연결합니다.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#000000",
+  "theme_color": "#009688",
+  "lang": "ko",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
