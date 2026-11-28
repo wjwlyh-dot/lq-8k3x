@@ -1,5 +1,5 @@
 // 앱 화면 파일을 저장해 두어 빠르게 열리게 합니다. 당첨번호 데이터는 항상 인터넷에서 새로 받습니다.
-const CACHE = "lotto-qr-v1";
+const CACHE = "lotto-qr-v2";
 const FILES = ["./", "index.html", "jsQR.js", "manifest.json", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {

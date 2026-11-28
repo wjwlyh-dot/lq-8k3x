@@ -231,6 +231,26 @@ const cv = $("cv"), ctx = cv.getContext("2d", {willReadFrequently:true});
 let detector = null;
 if("BarcodeDetector" in window){ try{ detector = new BarcodeDetector({formats:["qr_code"]}); }catch(e){ detector = null; } }
 
+/* 후면 카메라 중 초점이 되는 메인 카메라를 고르기 (갤럭시는 초광각이 먼저 잡혀 흐릿한 경우가 많음) */
+let camList = [], camId = load("camId", null);
+async function listCams(){
+  try{ camList = (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput"); }catch(e){ camList = []; }
+  return camList;
+}
+function pickMainBack(list){
+  const back = list.filter(d=>/back|rear|environment|후면|후방/i.test(d.label));
+  const pool = back.length ? back : list;
+  const bad = /wide|ultra|tele|depth|macro|광각|망원|접사/i;
+  const good = pool.filter(d=>!bad.test(d.label));
+  const c0 = pool.find(d=>/camera2 0\b|camera 0\b/i.test(d.label));
+  return (c0 || good[0] || pool[0] || {}).deviceId || null;
+}
+async function openStream(deviceId){
+  const v = { width:{ideal:1920}, height:{ideal:1080}, advanced:[{focusMode:"continuous"}] };
+  if(deviceId) v.deviceId = {exact:deviceId}; else v.facingMode = {ideal:facing};
+  try{ return await navigator.mediaDevices.getUserMedia({audio:false, video:v}); }
+  catch(e){ delete v.advanced; if(deviceId){ delete v.deviceId; v.facingMode={ideal:facing}; } return navigator.mediaDevices.getUserMedia({audio:false, video:v}); }
+}
 async function startCamera(){
   stopCamera();
   $("err").classList.remove("show");
@@ -238,15 +258,45 @@ async function startCamera(){
     return showErr("이 브라우저는 카메라를 쓸 수 없어요. 크롬이나 사파리 최신 버전으로 열어 주세요. 아래의 [이미지 스캔]은 쓸 수 있어요.");
   }
   try{
-    stream = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ideal:facing}, width:{ideal:1280}, height:{ideal:720} } });
+    stream = await openStream(camId);
+    // 처음 실행이면 카메라 목록(이름 포함)을 받은 뒤 메인 후면 카메라로 다시 열기
+    if(!camId && facing==="environment"){
+      const best = pickMainBack(await listCams());
+      const cur = stream.getVideoTracks()[0].getSettings().deviceId;
+      if(best && best!==cur){ stream.getTracks().forEach(t=>t.stop()); stream = await openStream(best); }
+      camId = stream.getVideoTracks()[0].getSettings().deviceId || null; store("camId", camId);
+    }
     const v = $("video"); v.srcObject = stream; await v.play();
     track = stream.getVideoTracks()[0];
+    await improveFocus();
     setupZoomTorch();
     scanning = true; requestAnimationFrame(tick);
   }catch(e){
+    camId = null; store("camId", null);
     showErr("카메라를 켤 수 없어요. 브라우저 주소창 왼쪽의 자물쇠(설정) 아이콘에서 <b>카메라 허용</b>을 켜고 새로고침해 주세요.");
   }
 }
+async function improveFocus(){
+  const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  const adv = {};
+  if(caps.focusMode && caps.focusMode.includes("continuous")) adv.focusMode = "continuous";
+  if(caps.exposureMode && caps.exposureMode.includes("continuous")) adv.exposureMode = "continuous";
+  if(caps.whiteBalanceMode && caps.whiteBalanceMode.includes("continuous")) adv.whiteBalanceMode = "continuous";
+  if(Object.keys(adv).length) await track.applyConstraints({advanced:[adv]}).catch(()=>{});
+}
+/* 화면을 누르면 그 자리에 초점 다시 맞추기 */
+$("video").addEventListener("click", async e=>{
+  if(!track) return;
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  const r = e.target.getBoundingClientRect();
+  const pt = {x:(e.clientX-r.left)/r.width, y:(e.clientY-r.top)/r.height};
+  try{
+    if(caps.focusMode && caps.focusMode.includes("single-shot")) await track.applyConstraints({advanced:[{focusMode:"single-shot", pointsOfInterest:[pt]}]});
+    else if(caps.focusMode) await track.applyConstraints({advanced:[{pointsOfInterest:[pt]}]});
+    setTimeout(improveFocus, 1500);
+    $("hint").textContent = "초점을 맞췄어요";
+  }catch(err){}
+});
 function stopCamera(){ scanning=false; if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; track=null; } }
 function pauseScan(){ scanning=false; }
 function resumeScan(){ if(stream){ scanning=true; requestAnimationFrame(tick); } else startCamera(); }
@@ -265,7 +315,7 @@ async function tick(){
       } else {
         // 화면 가운데 네모 부분만 읽기 (빠르고 정확함)
         const vw=v.videoWidth, vh=v.videoHeight, side=Math.min(vw,vh)*0.8;
-        const sx=(vw-side)/2, sy=(vh-side)/2, S=Math.min(640, side|0);
+        const sx=(vw-side)/2, sy=(vh-side)/2, S=Math.min(900, side|0);
         cv.width=S; cv.height=S; ctx.drawImage(v,sx,sy,side,side,0,0,S,S);
         const img = ctx.getImageData(0,0,S,S);
         const r = jsQR(img.data, S, S, {inversionAttempts:"dontInvert"}); if(r) text = r.data;
@@ -285,7 +335,17 @@ function setupZoomTorch(){
 $("zoom").oninput = e=>{ if(track) track.applyConstraints({advanced:[{zoom:Number(e.target.value)}]}).catch(()=>{}); };
 let torchOn = false;
 $("torch").onclick = ()=>{ if(!track) return; torchOn=!torchOn; track.applyConstraints({advanced:[{torch:torchOn}]}).then(()=>$("torch").classList.toggle("on",torchOn)).catch(()=>{}); };
-$("flip").onclick = ()=>{ facing = facing==="environment"?"user":"environment"; startCamera(); };
+/* 카메라 전환: 휴대폰의 모든 카메라를 차례로 바꿔 가며, 선명한 카메라를 기억 */
+$("flip").onclick = async ()=>{
+  const list = camList.length ? camList : await listCams();
+  if(list.length < 2){ facing = facing==="environment"?"user":"environment"; camId=null; return startCamera(); }
+  const cur = track && track.getSettings ? track.getSettings().deviceId : camId;
+  const i = list.findIndex(d=>d.deviceId===cur);
+  const next = list[(i+1) % list.length];
+  camId = next.deviceId; store("camId", camId);
+  await startCamera();
+  $("hint").textContent = `카메라 ${list.indexOf(next)+1}/${list.length}${next.label?" · "+next.label:""}. 가장 선명한 카메라에서 멈추세요`;
+};
 
 /* 사진에서 읽기 */
 $("file").addEventListener("change", e=>{
